@@ -5,12 +5,10 @@ using System.Text;
 namespace Tests;
 
 [Collection("API Collection")]
-[TestCaseOrderer(typeof(PriorityOrderer))]
 public class Tests
 {
     private readonly HttpClient aspNetCoreClient;
     private readonly ITestOutputHelper output;
-    private static string? Token;
 
     public Tests(AspNetCoreApplicationFactory factory, ITestOutputHelper output)
     {
@@ -19,8 +17,13 @@ public class Tests
     }
 
     [Fact(DisplayName = "01. Get a Token from AspNetCore")]
-    [TestPriority(1)]
     public async Task GetToken()
+    {
+        Assert.NotEmpty(await GetTokenAsync());
+    }
+
+    // Each test gets a token of its own, so that the tests can run in any order and one at a time.
+    private async Task<string> GetTokenAsync()
     {
         var login = new LoginDTO
         {
@@ -37,14 +40,13 @@ public class Tests
 
         response.EnsureSuccessStatusCode();
 
-        Token = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        return await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact(DisplayName = "02. Use the Token to call another AspNetCore endpoint")]
-    [TestPriority(2)]
     public async Task UseToken()
     {
-        this.aspNetCoreClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {Token}");
+        this.aspNetCoreClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {await GetTokenAsync()}");
 
         var response = await this.aspNetCoreClient.GetAsync("hello", TestContext.Current.CancellationToken);
 
@@ -53,21 +55,12 @@ public class Tests
 
     //https://www.codit.eu/blog/locally-integration-testing-azure-functions-applications/?country_sel=be
     [Fact(DisplayName = "03. Use the Token With Functions Registered by ConfigureFunctionsWebApplication()")]
-    [TestPriority(3)]
     public async Task TestFunctionsWithConfigureFunctionsWebApplication()
     {
-        var testDirectory = Directory.GetCurrentDirectory();
+        // The sample's build in the same configuration as this test run (Tests/bin/Debug/net11.0), which the run has just built.
+        var testDirectory = new DirectoryInfo(AppContext.BaseDirectory);
 
-        var debugAzureFunctionSampleDirectory = testDirectory.Substring(0, testDirectory.IndexOf("Tests")) + "AzureFunctions.Sample/bin/Debug/net11.0";
-
-        var releaseAzureFunctionSampleDirectory = testDirectory.Substring(0, testDirectory.IndexOf("Tests")) + "AzureFunctions.Sample/bin/Release/net11.0";
-
-        var azureFunctionSampleDirectory = "";
-
-        if (Directory.Exists(releaseAzureFunctionSampleDirectory))
-            azureFunctionSampleDirectory = releaseAzureFunctionSampleDirectory;
-        else
-            azureFunctionSampleDirectory = debugAzureFunctionSampleDirectory;
+        var azureFunctionSampleDirectory = Path.Combine(testDirectory.Parent!.Parent!.Parent!.Parent!.FullName, "AzureFunctions.Sample", "bin", testDirectory.Parent.Name, testDirectory.Name);
 
         //Wrapped around using. Because the function app stays open and prevents you from building the solution if not dispossed
         await using (var app = (await TemporaryAzureFunctionsApplication.StartNewAsync(new DirectoryInfo(azureFunctionSampleDirectory))))
@@ -86,7 +79,7 @@ public class Tests
 
             Assert.Equal(200, (int)unauthenticatedAnonymousResponse.StatusCode);
 
-            httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {Token}");
+            httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {await GetTokenAsync()}");
 
             var authenticatedResponse = await httpClient.GetAsync("http://localhost:7050/api/hello", TestContext.Current.CancellationToken);
 
